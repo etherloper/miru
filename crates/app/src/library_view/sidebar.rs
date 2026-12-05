@@ -10,6 +10,8 @@ use super::*;
 const SIDE_TIP_DELAY: Duration = TIP_DELAY;
 /// Moving to another icon within this long of leaving one shows its label at once.
 const SIDE_TIP_SWAP: Duration = Duration::from_millis(300);
+/// Height of the title bar's tint: the window controls, plus the fade below them.
+const TITLE_TINT_H: f32 = 72.;
 
 impl LibraryView {
     /// While a collapsed-sidebar icon (or another `enabled` element) is hovered, its label pops
@@ -431,6 +433,24 @@ impl LibraryView {
             .h(px(NAV_HEIGHT))
             .flex()
             .items_start()
+            // A soft tint across the title bar keeps the window controls legible over bright art. It
+            // holds its strength behind the controls, then fades out below them.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(TITLE_TINT_H))
+                    .bg(linear_gradient(
+                        0.,
+                        linear_color_stop(rgba(0x00000000), 0.),
+                        linear_color_stop(
+                            rgba(0x00000080),
+                            1. - theme::WINDOW_CONTROLS_H / TITLE_TINT_H,
+                        ),
+                    )),
+            )
             .child(
                 div()
                     .flex_1()
@@ -458,13 +478,7 @@ impl LibraryView {
                     })
                     .child(div().truncate().child(text))
             }))
-            .child(
-                // A soft pill behind the window controls keeps them legible over bright art.
-                div()
-                    .rounded_bl(px(12.))
-                    .bg(rgba(0x00000080))
-                    .child(theme::window_controls()),
-            )
+            .child(theme::window_controls())
     }
 
     pub(super) fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {

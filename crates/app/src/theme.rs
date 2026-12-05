@@ -520,6 +520,9 @@ pub fn glass_round_button(
         .on_click(on_click)
 }
 
+/// Height of the window controls, and so of the title bar's tint.
+pub const WINDOW_CONTROLS_H: f32 = 40.;
+
 /// Minimise / maximise / close for the custom (transparent) title bar.
 pub fn window_controls() -> impl IntoElement {
     let button =
@@ -528,7 +531,7 @@ pub fn window_controls() -> impl IntoElement {
                 .id(id)
                 // Sized for a tall custom title bar (Windows uses 46x32 for a standard one).
                 .w(px(48.))
-                .h(px(40.))
+                .h(px(WINDOW_CONTROLS_H))
                 .flex()
                 .items_center()
                 .justify_center()

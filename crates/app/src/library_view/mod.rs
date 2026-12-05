@@ -1196,6 +1196,7 @@ impl LibraryView {
         self.page_changed_at = Instant::now();
         self.hovered = None;
         self.unhovered = None;
+        self.unhover_cards(cx);
         cx.notify();
     }
 

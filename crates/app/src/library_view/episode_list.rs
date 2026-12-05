@@ -223,6 +223,7 @@ impl LibraryView {
                     .text_sm()
                     .line_height(px(SYNOPSIS_LINE_H))
                     .line_clamp(2)
+                    .text_ellipsis()
                     .text_color(theme::text_secondary())
                     .child(o)
             }));

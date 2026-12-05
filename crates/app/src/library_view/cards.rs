@@ -234,7 +234,40 @@ impl LibraryView {
     }
 }
 
+impl LibraryView {
+    /// Drops every card's hover. A card on a page that's left never hears the pointer leave
+    /// (it isn't drawn), so without this it would come back still raised, ⋯ showing.
+    pub(super) fn unhover_cards(&self, cx: &mut Context<Self>) {
+        let cards: Vec<Entity<Card>> = self
+            .cards
+            .0
+            .borrow()
+            .values()
+            .map(|s| s.card.clone())
+            .collect();
+        // Deferred: the page usually changes from a card's own click, while that card is being
+        // updated, and updating it again from inside would panic.
+        cx.defer(move |cx| {
+            for card in cards {
+                card.update(cx, |card, cx| card.reset_hover(cx));
+            }
+        });
+    }
+}
+
 impl Card {
+    /// Back to resting, at once: no settling animation when it's next shown.
+    fn reset_hover(&mut self, cx: &mut Context<Self>) {
+        if self.hovered || self.art_hovered || self.check_tip || self.touched {
+            self.hovered = false;
+            self.art_hovered = false;
+            self.touched = false;
+            self.check_tip = false;
+            self.check_tip_epoch += 1;
+            cx.notify();
+        }
+    }
+
     fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if self.hovered != hovered {
             self.update_lift(|card| card.hovered = hovered);
@@ -720,6 +753,7 @@ impl Card {
                         .text_sm()
                         .line_height(px(SYNOPSIS_LINE_H))
                         .line_clamp(SYNOPSIS_OVERLAY_LINES)
+                        .text_ellipsis()
                         .text_color(theme::text())
                         .child(o),
                 )
