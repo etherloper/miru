@@ -359,7 +359,9 @@ impl LibraryView {
             ),
             setting_row(
                 "Feature the whole library",
-                Some("Pick featured titles from everything in your library, not just what was added recently."),
+                Some(
+                    "Pick featured titles from everything in your library, not just what was added recently.",
+                ),
                 Some(whole_library.into_any_element()),
             ),
         ];
@@ -449,7 +451,9 @@ impl LibraryView {
                     .child("Settings"),
             )
             // Without room for the contents list, the search field sits beside the title.
-            .when(!with_nav, |d| d.child(self.settings_search_field(false, window, cx)));
+            .when(!with_nav, |d| {
+                d.child(self.settings_search_field(false, window, cx))
+            });
         let no_results = (sections.is_empty()).then(|| {
             settings_column(
                 with_nav,
@@ -642,18 +646,14 @@ impl LibraryView {
                 .text_sm()
                 .cursor_text()
                 .child(icon("icons/search.svg", 15., theme::text_tertiary()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(self.settings_search.element(
-                            "Find a setting",
-                            theme::text(),
-                            theme::text_tertiary(),
-                            focused,
-                        )),
-                )
+                .child(div().flex_1().min_w_0().overflow_hidden().child(
+                    self.settings_search.element(
+                        "Find a setting",
+                        theme::text(),
+                        theme::text_tertiary(),
+                        focused,
+                    ),
+                ))
                 .when(has_text, |d| {
                     d.child(
                         div()
@@ -1552,12 +1552,13 @@ pub(super) fn shortcut_rows() -> Vec<SettingsRow> {
     let mut rows = Vec::new();
     for (area, shortcuts) in SHORTCUTS {
         // The heading is found by any of its shortcuts, so a match never loses its context.
-        let heading_words = std::iter::once(area)
-            .chain(shortcuts.iter().flat_map(|(action, keys)| {
-                std::iter::once(*action).chain(keys.iter().copied())
-            }))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let heading_words =
+            std::iter::once(area)
+                .chain(shortcuts.iter().flat_map(|(action, keys)| {
+                    std::iter::once(*action).chain(keys.iter().copied())
+                }))
+                .collect::<Vec<_>>()
+                .join(" ");
         rows.push(SettingsRow::new(
             heading_words,
             div()

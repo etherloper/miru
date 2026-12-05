@@ -208,13 +208,11 @@ impl LibraryView {
             "Add an MDBList key to show ratings from IMDb, Rotten Tomatoes, Metacritic, \
              Letterboxd and more on movie and show pages. Keys are free at mdblist.com."
         };
-        let mut rows = vec![
-            setting_row(
-                "MDBList key",
-                Some(description),
-                Some(self.key_control(about::KeyKind::Mdblist, window, cx)),
-            ),
-        ];
+        let mut rows = vec![setting_row(
+            "MDBList key",
+            Some(description),
+            Some(self.key_control(about::KeyKind::Mdblist, window, cx)),
+        )];
         rows.extend(RATING_SITES.iter().enumerate().map(|(ix, site)| {
             let on = self.settings.rating_sources.iter().any(|s| s == site.id);
             let id = site.id;

@@ -136,7 +136,11 @@ impl LibraryView {
     }
 
     /// Rows for the Metadata section: the TMDB key (where it comes from, or your own).
-    pub(super) fn metadata_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<SettingsRow> {
+    pub(super) fn metadata_rows(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<SettingsRow> {
         let tmdb_description = match self.tmdb_source {
             Some(KeySource::Settings) => "Using the key you added.",
             Some(KeySource::Environment) => "Using the key from your .env file.",
@@ -145,13 +149,11 @@ impl LibraryView {
                  from your folders only. Keys are free at themoviedb.org."
             }
         };
-        vec![
-            setting_row(
-                "TMDB key",
-                Some(tmdb_description),
-                Some(self.key_control(KeyKind::Tmdb, window, cx)),
-            ),
-        ]
+        vec![setting_row(
+            "TMDB key",
+            Some(tmdb_description),
+            Some(self.key_control(KeyKind::Tmdb, window, cx)),
+        )]
     }
 
     /// The edit field (while adding a key) or the Add/Change and Remove buttons.
@@ -490,7 +492,10 @@ impl LibraryView {
 
         let mut rows = vec![
             SettingsRow::new("Miru version", header),
-            SettingsRow::new("update check for updates version", self.update_status_row(cx)),
+            SettingsRow::new(
+                "update check for updates version",
+                self.update_status_row(cx),
+            ),
         ];
         if updates::UPDATE_REPO.is_some() {
             let auto = toggle(
