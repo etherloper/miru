@@ -155,6 +155,7 @@ impl LibraryView {
                 NavItem::Movies => "icons/film.svg",
                 NavItem::Shows => "icons/tv.svg",
                 NavItem::Watchlist => "icons/bookmark.svg",
+                NavItem::Favourites => "icons/heart.svg",
             };
             div()
                 .id(("nav-order", ix + if lifted { 100 } else { 0 }))

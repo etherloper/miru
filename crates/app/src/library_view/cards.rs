@@ -15,6 +15,9 @@ use crate::image_cache::BoundedImageCache;
 
 /// Space between a card's artwork and its caption.
 const CARD_GAP: f32 = 12.;
+/// The ⋯ button on a hovered poster: its size, and its inset from the bottom-right corner.
+const MORE_SIZE: f32 = 32.;
+const MORE_INSET: f32 = 10.;
 /// Episode caption: the "EPISODE 3 · 52 min" line, the name, and the gaps between them.
 const EPISODE_META_H: f32 = 18. + 4. + 24. + 4.;
 /// Synopsis lines that fit over an episode thumbnail, above its progress bar.
@@ -61,6 +64,10 @@ pub(super) struct Card {
     /// The pointer is on a Continue Watching card's artwork. Only that lifts the card: the
     /// title under it opens the details page, so lifting there would suggest it plays.
     art_hovered: bool,
+    /// The watched check's label is showing (after a moment's hover), and a counter so a
+    /// pending show is dropped when the pointer leaves first.
+    check_tip: bool,
+    check_tip_epoch: usize,
 }
 
 struct Slot {
@@ -113,6 +120,8 @@ impl LibraryView {
                     hover_epoch: 0,
                     touched: false,
                     art_hovered: false,
+                    check_tip: false,
+                    check_tip_epoch: 0,
                 });
                 self.cards.0.borrow_mut().insert(
                     slot,
@@ -229,8 +238,34 @@ impl Card {
     fn set_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if self.hovered != hovered {
             self.update_lift(|card| card.hovered = hovered);
+            if !hovered {
+                self.set_check_tip(false, cx);
+            }
             cx.notify();
         }
+    }
+
+    /// Shows the watched check's label after the usual tooltip pause, or hides it.
+    fn set_check_tip(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.check_tip_epoch += 1;
+        if !hovered {
+            if std::mem::take(&mut self.check_tip) {
+                cx.notify();
+            }
+            return;
+        }
+        let epoch = self.check_tip_epoch;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TIP_DELAY).await;
+            this.update(cx, |card, cx| {
+                if card.check_tip_epoch == epoch {
+                    card.check_tip = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn set_art_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
@@ -313,14 +348,16 @@ impl Card {
     }
 
     /// The "⋯" button on a hovered poster, opening its menu (watched, history, collections).
-    fn poster_more_button(&self, key: TitleKey, cx: &mut Context<Self>) -> AnyElement {
+    fn poster_more_button(&self, key: TitleKey, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let scope = self.scope;
+        // The button's centre sits this far in from the poster's right edge.
+        const BUTTON_CENTRE_INSET: f32 = MORE_INSET + MORE_SIZE / 2.;
         div()
             .id("card-more")
             .absolute()
-            .right(px(10.))
-            .bottom(px(10.))
-            .size(px(32.))
+            .right(px(MORE_INSET))
+            .bottom(px(MORE_INSET))
+            .size(px(MORE_SIZE))
             .rounded_full()
             .flex()
             .items_center()
@@ -335,7 +372,12 @@ impl Card {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |card, event: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                let position = event.position();
+                // The menu opens under the button, centred on the poster rather than starting
+                // at the button. A click lands near enough the button's centre to find the
+                // poster's from it.
+                let click = event.position();
+                let centre_x = click.x + px(BUTTON_CENTRE_INSET - width / 2.);
+                let position = gpui::point(centre_x - px(CARD_MENU_W / 2.), click.y);
                 let key = key.clone();
                 card.library
                     .update(cx, |library, cx| {
@@ -370,7 +412,7 @@ impl Card {
     ) -> Div {
         // While selecting, a click chooses the poster: no menu button.
         let more = (self.hovered && selected.is_none())
-            .then(|| self.poster_more_button(item.key.clone(), cx));
+            .then(|| self.poster_more_button(item.key.clone(), width, cx));
         let check = selected.map(|on| {
             div()
                 .absolute()
@@ -491,6 +533,45 @@ impl Card {
             )
     }
 
+    /// The X in a hovered Continue Watching card's corner, taking the title off the row.
+    fn continue_dismiss_button(&self, path: String, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("continue-dismiss")
+            .absolute()
+            .top(px(MORE_INSET))
+            .right(px(MORE_INSET))
+            .size(px(28.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x000000cc))
+            .border_1()
+            .border_color(rgba(0xffffff26))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgba(0x2a2a33f0)).border_color(rgba(0xffffff59)))
+            .child(icon("icons/window-close.svg", 12., theme::text()))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.set_check_tip(*hovered, cx)))
+            .when(self.check_tip, |d| {
+                d.child(theme::label_below("Remove from Continue Watching"))
+            })
+            // The press belongs to the button: it doesn't play the card or pick it up.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |card, _, _, cx| {
+                cx.stop_propagation();
+                let path = path.clone();
+                card.library
+                    .update(cx, |library, cx| library.dismiss_continue(&path, cx))
+                    .ok();
+            }))
+            .with_animation(
+                ("continue-dismiss-in", self.hover_epoch),
+                Animation::new(theme::motion(160)).with_easing(ease_out_quint()),
+                |el, t| el.opacity(t),
+            )
+            .into_any_element()
+    }
+
     fn continue_body(&self, card: &ContinueCard, cx: &mut Context<Self>) -> Div {
         let key = card.key.clone();
         let height = CONTINUE_W * 9. / 16.;
@@ -515,6 +596,9 @@ impl Card {
                         .bottom_3()
                         .child(theme::progress_bar(card.fraction, 3.)),
                 )
+            })
+            .when(self.hovered, |d| {
+                d.child(self.continue_dismiss_button(card.request.path.clone(), cx))
             });
         // The title and episode underneath, like the posters' captions.
         div()
@@ -730,11 +814,16 @@ impl Card {
                                 theme::text_tertiary()
                             },
                         ))
-                        .tooltip(theme::text_tooltip(if watched {
-                            "Mark as unwatched"
-                        } else {
-                            "Mark as watched"
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            this.set_check_tip(*hovered, cx)
                         }))
+                        .when(self.check_tip, |d| {
+                            d.child(theme::label_below(if watched {
+                                "Mark as unwatched"
+                            } else {
+                                "Mark as watched"
+                            }))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.library

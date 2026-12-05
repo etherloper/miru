@@ -7,9 +7,9 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Background, BoxShadow, ClickEvent, Div, FontWeight, Hsla, Rgba, SharedString,
-    Stateful, Window, WindowControlArea, div, hsla, linear_color_stop, linear_gradient, point,
-    prelude::*, px, rgb, rgba, svg,
+    AnimationExt, AnyElement, App, Background, BoxShadow, ClickEvent, Div, FontWeight, Hsla, Rgba,
+    SharedString, Stateful, Window, WindowControlArea, div, hsla, linear_color_stop,
+    linear_gradient, point, prelude::*, px, rgb, rgba, svg,
 };
 
 /// Large titles. Falls back to the platform UI font when unavailable.
@@ -588,6 +588,49 @@ pub fn progress_bar(fraction: f32, height: f32) -> impl IntoElement {
 /// Empty element, for optional slots.
 pub fn nothing() -> AnyElement {
     div().into_any_element()
+}
+
+/// A tooltip-style label centred under the element it's placed in (made `relative`), for
+/// buttons where GPUI's tooltip (drawn at the pointer) would cover the button itself.
+pub fn label_below(label: impl Into<SharedString>) -> AnyElement {
+    div()
+        .absolute()
+        .top_full()
+        // A zero-size point at the bottom middle, for the anchored label to hang from.
+        .left(gpui::relative(0.5))
+        .size_0()
+        .child(
+            gpui::deferred(
+                gpui::anchored()
+                    .anchor(gpui::Anchor::TopCenter)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        div()
+                            .mt(px(8.))
+                            .px_2p5()
+                            .py_1()
+                            .rounded(px(8.))
+                            .bg(rgba(0x000000eb))
+                            .border_1()
+                            .border_color(rgba(0xffffff33))
+                            .shadow(card_shadow(0.))
+                            .font_family(FONT)
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(text())
+                            .whitespace_nowrap()
+                            .child(label.into())
+                            .with_animation(
+                                "label-below-in",
+                                gpui::Animation::new(motion(120))
+                                    .with_easing(gpui::ease_out_quint()),
+                                |el, t| el.opacity(t),
+                            ),
+                    ),
+            )
+            .with_priority(3),
+        )
+        .into_any_element()
 }
 
 /// Small label shown after hovering an icon-only control (the collapsed sidebar).

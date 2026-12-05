@@ -28,6 +28,9 @@ pub(super) struct CollectionEdit {
 }
 
 /// The "⋯" menu opened from a poster, with what it needs to know about the title.
+/// Width of a poster's ⋯ menu (it can grow to fit a long collection name).
+pub(super) const CARD_MENU_W: f32 = 220.;
+
 pub(super) struct CardMenu {
     pub key: TitleKey,
     pub position: Point<Pixels>,
@@ -461,6 +464,7 @@ impl LibraryView {
             ));
         }
         entries.push(self.watchlist_entry(&menu.key).divided());
+        entries.push(self.favourite_entry(&menu.key));
         if let Some(name) = menu
             .collection
             .and_then(|id| self.collection(id))
@@ -478,7 +482,13 @@ impl LibraryView {
         } else {
             entries.extend(self.collection_entries(&menu.key));
         }
-        let panel = self.menu_panel("card-menu", entries, |this| this.close_card_menu(), cx);
+        let panel = self.menu_panel_sized(
+            "card-menu",
+            entries,
+            CARD_MENU_W,
+            |this| this.close_card_menu(),
+            cx,
+        );
         gpui::deferred(
             gpui::anchored()
                 .position(menu.position)

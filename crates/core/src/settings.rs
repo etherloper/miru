@@ -236,15 +236,17 @@ pub enum NavItem {
     Movies,
     Shows,
     Watchlist,
+    Favourites,
 }
 
 impl NavItem {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Search,
         Self::Home,
         Self::Movies,
         Self::Shows,
         Self::Watchlist,
+        Self::Favourites,
     ];
 
     pub fn label(self) -> &'static str {
@@ -254,6 +256,7 @@ impl NavItem {
             Self::Movies => "Movies",
             Self::Shows => "TV Shows",
             Self::Watchlist => "Watchlist",
+            Self::Favourites => "Favourites",
         }
     }
 
@@ -264,6 +267,7 @@ impl NavItem {
             Self::Movies => "movies",
             Self::Shows => "shows",
             Self::Watchlist => "watchlist",
+            Self::Favourites => "favourites",
         }
     }
 
@@ -607,6 +611,7 @@ mod tests {
                 NavItem::Movies,
                 NavItem::Search,
                 NavItem::Watchlist,
+                NavItem::Favourites,
             ],
             autoplay_next: false,
             sidebar_collapsed: true,
@@ -637,11 +642,11 @@ mod tests {
         use NavItem::*;
         assert_eq!(
             NavItem::parse_order("shows,home"),
-            vec![Shows, Home, Search, Movies, Watchlist]
+            vec![Shows, Home, Search, Movies, Watchlist, Favourites]
         );
         assert_eq!(
             NavItem::parse_order("movies, bogus,movies,search"),
-            vec![Movies, Search, Home, Shows, Watchlist]
+            vec![Movies, Search, Home, Shows, Watchlist, Favourites]
         );
         assert_eq!(NavItem::parse_order(""), NavItem::ALL.to_vec());
     }

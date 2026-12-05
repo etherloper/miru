@@ -256,17 +256,22 @@ impl LibraryView {
                     theme::text_secondary()
                 },
             ))
-            .tooltip(theme::text_tooltip(if watched {
-                "Mark as unwatched"
-            } else {
-                "Mark as watched"
-            }))
             // The press belongs to the check, not the row (which would play the episode).
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.mark_watched(vec![file_id], !watched, cx);
             }));
+        let check = self.below_tip(
+            check,
+            format!("episode-row-watched-{file_id}"),
+            if watched {
+                "Mark as unwatched"
+            } else {
+                "Mark as watched"
+            },
+            cx,
+        );
 
         div()
             .id(("episode-row", file.id as u64))

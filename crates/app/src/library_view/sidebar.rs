@@ -7,7 +7,7 @@ use gpui::Stateful;
 use super::*;
 
 /// How long an icon is hovered before its label appears.
-const SIDE_TIP_DELAY: Duration = Duration::from_millis(800);
+const SIDE_TIP_DELAY: Duration = TIP_DELAY;
 /// Moving to another icon within this long of leaving one shows its label at once.
 const SIDE_TIP_SWAP: Duration = Duration::from_millis(300);
 
@@ -33,6 +33,24 @@ impl LibraryView {
                 this.set_side_tip(key.clone(), *hovered, cx)
             }))
             .children(label_el)
+    }
+
+    /// A label centred under `el` after a moment's hover, in place of a tooltip, which would
+    /// sit under the pointer on top of the button. `key` is unique to the element.
+    pub(super) fn below_tip(
+        &self,
+        el: Stateful<Div>,
+        key: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let key: SharedString = key.into();
+        let shown = self.side_tip_key.as_ref() == Some(&key);
+        el.relative()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.set_side_tip(key.clone(), *hovered, cx)
+            }))
+            .when(shown, |d| d.child(theme::label_below(label)))
     }
 
     /// Hovering an icon shows its label after a short pause, like a tooltip. While one label is
@@ -359,6 +377,20 @@ impl LibraryView {
                                         })),
                                     );
                                     self.side_tip(collapsed, row, "nav-watchlist", nav.label(), cx)
+                                }
+                                NavItem::Favourites => {
+                                    let row = item(
+                                        "nav-favourites",
+                                        nav.label(),
+                                        "icons/heart.svg",
+                                        matches!(self.page, Page::Favourites),
+                                        Box::new(cx.listener(|this, _, _, cx| {
+                                            if !matches!(this.page, Page::Favourites) {
+                                                this.navigate(Page::Favourites, cx);
+                                            }
+                                        })),
+                                    );
+                                    self.side_tip(collapsed, row, "nav-favourites", nav.label(), cx)
                                 }
                             })),
                     )

@@ -1,5 +1,5 @@
-//! The watchlist in the app: the Home shelf, the bookmark button on detail pages and the
-//! "Add to Watchlist" menu entry.
+//! The watchlist in the app: the Home shelf, the Watchlist page and the "Add to Watchlist"
+//! entry in the ⋯ menus.
 
 use super::*;
 
@@ -44,32 +44,33 @@ impl LibraryView {
         }
     }
 
-    /// The bookmark beside a detail page's Play button: filled while the title is saved.
-    pub(super) fn watchlist_button(&self, key: &TitleKey, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.on_watchlist(key);
-        let key = key.clone();
-        theme::round_button_styled(
-            "detail-watchlist",
-            if on {
-                "icons/bookmark-filled.svg"
-            } else {
-                "icons/bookmark.svg"
-            },
-            theme::BUTTON_H,
-            false,
-            cx.listener(move |this, _, _, cx| this.set_on_watchlist(&key, !on, cx)),
-        )
-        .tooltip(theme::text_tooltip(if on {
-            "Remove from Watchlist"
-        } else {
-            "Add to Watchlist"
-        }))
-        .into_any_element()
-    }
-
     /// The Watchlist page (from the sidebar): every saved title, most recently saved first.
     pub(super) fn render_watchlist(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let count = self.watchlist.len();
+        self.render_saved_page(
+            SavedPage {
+                place: SelectPlace::Watchlist,
+                title: "Watchlist",
+                empty_icon: "icons/bookmark.svg",
+                empty_title: "Nothing saved yet",
+                empty_hint: "Use the bookmark on a title's page, or ⋯ on a poster.",
+            },
+            &self.watchlist,
+            window,
+            cx,
+        )
+    }
+
+    /// A page of saved titles (Watchlist or Favourites): a header with the count and Select,
+    /// then a grid of posters, or a hint while it's empty.
+    pub(super) fn render_saved_page(
+        &self,
+        page: SavedPage,
+        items: &[LibraryItem],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let place = page.place;
+        let count = items.len();
         let header = div()
             .flex_shrink_0()
             .pt(px(NAV_HEIGHT + 24.))
@@ -85,7 +86,7 @@ impl LibraryView {
                             .font_family(theme::FONT_DISPLAY)
                             .text_size(px(36.))
                             .font_weight(FontWeight::BOLD)
-                            .child("Watchlist"),
+                            .child(page.title),
                     )
                     .child(
                         div()
@@ -97,9 +98,9 @@ impl LibraryView {
                             }),
                     )
                     .child(div().flex_1())
-                    .child(self.select_button(SelectPlace::Watchlist, count, cx)),
+                    .child(self.select_button(place, count, cx)),
             );
-        let body: AnyElement = if self.watchlist.is_empty() {
+        let body: AnyElement = if items.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -107,17 +108,17 @@ impl LibraryView {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .child(icon("icons/bookmark.svg", 32., theme::text_tertiary()))
+                .child(icon(page.empty_icon, 32., theme::text_tertiary()))
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
-                        .child("Nothing saved yet"),
+                        .child(page.empty_title),
                 )
                 .child(
                     div()
                         .text_sm()
                         .text_color(theme::text_secondary())
-                        .child("Use the bookmark on a title's page, or ⋯ on a poster."),
+                        .child(page.empty_hint),
                 )
                 .into_any_element()
         } else {
@@ -126,28 +127,25 @@ impl LibraryView {
             let cols =
                 (((width + SHELF_GAP) / (MIN_GRID_TILE + SHELF_GAP)).floor() as usize).max(2);
             let tile = (width - SHELF_GAP * (cols as f32 - 1.)) / cols as f32;
+            let scope = place.scope();
             div()
-                .id("watchlist-grid")
+                .id((scope, 0usize))
                 .flex_1()
                 .overflow_y_scroll()
                 .track_scroll(&self.collection_scroll)
                 .px(px(PAGE_PADDING))
                 .pt_3()
                 // Room for the selection bar under the last row while selecting.
-                .pb(px(if self.selecting(SelectPlace::Watchlist) {
-                    132.
-                } else {
-                    48.
-                }))
+                .pb(px(if self.selecting(place) { 132. } else { 48. }))
                 .flex()
                 .flex_wrap()
                 .gap_x(px(SHELF_GAP))
                 .gap_y_8()
                 .content_start()
                 .children(
-                    self.watchlist
+                    items
                         .iter()
-                        .map(|item| self.poster_card("watchlist", item, tile, cx)),
+                        .map(|item| self.poster_card(scope, item, tile, cx)),
                 )
                 .into_any_element()
         };
@@ -158,7 +156,7 @@ impl LibraryView {
             .flex_col()
             .child(header)
             .child(body)
-            .child(self.render_selection_bar(SelectPlace::Watchlist, cx))
+            .child(self.render_selection_bar(place, cx))
             .into_any_element()
     }
 
@@ -174,4 +172,13 @@ impl LibraryView {
             .collect();
         self.shelf("Watchlist", "shelf-watchlist", cards, None, cx)
     }
+}
+
+/// What differs between the saved-title pages.
+pub(super) struct SavedPage {
+    pub place: SelectPlace,
+    pub title: &'static str,
+    pub empty_icon: &'static str,
+    pub empty_title: &'static str,
+    pub empty_hint: &'static str,
 }

@@ -40,6 +40,7 @@ mod collections;
 mod detail;
 mod details_modal;
 mod episode_list;
+mod favourites;
 mod fix_match;
 mod grid;
 mod hero;
@@ -54,7 +55,7 @@ mod settings_page;
 mod sidebar;
 mod watchlist;
 
-use collections::{CardMenu, CollectionEdit, CollectionMenu};
+use collections::{CARD_MENU_W, CardMenu, CollectionEdit, CollectionMenu};
 use detail::*;
 use grid::*;
 use menus::MenuEntry;
@@ -108,6 +109,8 @@ const HISTORY_PREVIEW: usize = 6;
 const PANEL_TITLE_HITS: usize = 6;
 const PANEL_EPISODE_HITS: usize = 4;
 const PANEL_PEOPLE_HITS: usize = 3;
+/// How long a control is hovered before its label appears (see `below_tip`).
+const TIP_DELAY: Duration = Duration::from_millis(800);
 const EPISODE_ART_BATCH: u32 = 4;
 const EPISODE_CARD_W: f32 = 352.;
 const SYNOPSIS_LINE_H: f32 = 20.;
@@ -211,6 +214,8 @@ enum Page {
     },
     /// Titles saved to watch later.
     Watchlist,
+    /// Favourite titles.
+    Favourites,
 }
 
 #[derive(Clone, PartialEq)]
@@ -407,6 +412,8 @@ pub struct LibraryView {
     recent: Vec<LibraryItem>,
     /// Titles saved to watch later that are in the library, most recently saved first.
     watchlist: Vec<LibraryItem>,
+    /// Favourite titles that are in the library, most recently added first.
+    favourites: Vec<LibraryItem>,
     featured: Vec<LibraryItem>,
     continue_cards: Vec<ContinueCard>,
     hero_index: usize,
@@ -581,6 +588,7 @@ impl LibraryView {
             key_focus_pending: false,
             recent: Vec::new(),
             watchlist: Vec::new(),
+            favourites: Vec::new(),
             featured: Vec::new(),
             continue_cards: Vec::new(),
             hero_index: 0,
@@ -693,12 +701,29 @@ impl LibraryView {
         cx.notify();
     }
 
+    /// Takes the title playing `path` off Continue Watching (until it's played again), from
+    /// the X on its card. The card's own progress is cleared; other watched marks stay.
+    pub(super) fn dismiss_continue(&mut self, path: &str, cx: &mut Context<Self>) {
+        let result = self.db.file_by_path(path).and_then(|file| match file {
+            Some(file) => self.db.dismiss_continue(&file),
+            None => Ok(()),
+        });
+        if let Err(e) = result {
+            self.show_error(format!("Could not update Continue Watching: {e}"), cx);
+        }
+        self.refresh(cx);
+    }
+
     /// Reloads lists and the open detail page, e.g. after playback ends.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.reload();
         self.fill_continue_art(cx);
         let result = match &mut self.page {
-            Page::Browse(_) | Page::Settings | Page::Collection { .. } | Page::Watchlist => Ok(()),
+            Page::Browse(_)
+            | Page::Settings
+            | Page::Collection { .. }
+            | Page::Watchlist
+            | Page::Favourites => Ok(()),
             Page::Movie { item, progress } => self.db.progress(item.file_id).map(|p| *progress = p),
             Page::Show {
                 item,
@@ -740,6 +765,7 @@ impl LibraryView {
             self.continue_cards = self.build_continue_cards()?;
             self.reload_collections();
             self.reload_watchlist();
+            self.reload_favourites();
             self.roots = self.db.root_stats()?;
             self.history = self.db.watch_history(HISTORY_LIMIT)?;
             self.root_count = self.roots.len();
@@ -1672,7 +1698,9 @@ impl LibraryView {
             Page::Browse(Tab::Movies | Tab::Shows) => {
                 self.grid_scroll.0.borrow().base_handle.clone()
             }
-            Page::Collection { .. } | Page::Watchlist => self.collection_scroll.clone(),
+            Page::Collection { .. } | Page::Watchlist | Page::Favourites => {
+                self.collection_scroll.clone()
+            }
             Page::Browse(Tab::Search) | Page::Settings | Page::Movie { .. } | Page::Show { .. } => {
                 self.detail_scroll.clone()
             }
@@ -1725,6 +1753,7 @@ impl Render for LibraryView {
                 Page::Browse(Tab::Home) => self.render_home(window, cx).into_any_element(),
                 Page::Settings => self.render_settings(window, cx).into_any_element(),
                 Page::Watchlist => self.render_watchlist(window, cx),
+                Page::Favourites => self.render_favourites(window, cx),
                 Page::Browse(Tab::Search) => self.render_search(cx).into_any_element(),
                 Page::Browse(Tab::Movies) => self.render_grid(
                     Tab::Movies,

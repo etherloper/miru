@@ -33,6 +33,9 @@ pub struct Backup {
     /// Missing from backups made before the watchlist existed.
     #[serde(default)]
     pub watchlist: Vec<BackupTitle>,
+    /// Missing from backups made before favourites existed.
+    #[serde(default)]
+    pub favourites: Vec<BackupTitle>,
     pub history: Vec<BackupProgress>,
     pub show_tracks: Vec<BackupShowTracks>,
 }
@@ -121,15 +124,17 @@ impl Db {
             });
         }
 
-        let watchlist = self
-            .watchlist()?
-            .into_iter()
-            .map(|k| BackupTitle {
-                kind: kind_name(k.kind).into(),
-                title: k.title,
-                year: k.year,
-            })
-            .collect();
+        let to_backup = |keys: Vec<TitleKey>| -> Vec<BackupTitle> {
+            keys.into_iter()
+                .map(|k| BackupTitle {
+                    kind: kind_name(k.kind).into(),
+                    title: k.title,
+                    year: k.year,
+                })
+                .collect()
+        };
+        let watchlist = to_backup(self.watchlist()?);
+        let favourites = to_backup(self.favourites()?);
 
         let mut stmt = self.conn.prepare(
             "SELECT f.kind, f.title, f.year, f.season, f.episode,
@@ -181,6 +186,7 @@ impl Db {
             folders,
             collections,
             watchlist,
+            favourites,
             history,
             show_tracks,
         })
@@ -234,17 +240,20 @@ impl Db {
             report.collections += 1;
         }
 
+        let key_of = |item: &BackupTitle| TitleKey {
+            kind: if item.kind == "show" {
+                ItemKind::Show
+            } else {
+                ItemKind::Movie
+            },
+            title: item.title.clone(),
+            year: item.year,
+        };
         for item in &backup.watchlist {
-            let key = TitleKey {
-                kind: if item.kind == "show" {
-                    ItemKind::Show
-                } else {
-                    ItemKind::Movie
-                },
-                title: item.title.clone(),
-                year: item.year,
-            };
-            self.set_on_watchlist(&key, true)?;
+            self.set_on_watchlist(&key_of(item), true)?;
+        }
+        for item in &backup.favourites {
+            self.set_favourite(&key_of(item), true)?;
         }
 
         for entry in &backup.history {

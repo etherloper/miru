@@ -1,6 +1,6 @@
 //! Choosing several titles to change them together, on the Movies and TV Shows grids, a
-//! collection's page and the Watchlist: mark watched or unwatched, add to or remove from the
-//! watchlist, and add to (or remove from) collections.
+//! collection's page, the Watchlist and Favourites: mark watched or unwatched, add to or remove
+//! from the watchlist or favourites, and add to (or remove from) collections.
 //!
 //! "Select" in the page's header (or Ctrl+click on a poster) starts it; clicking posters then
 //! toggles them, Shift+click selects a run, Ctrl+A selects everything shown, and Esc stops.
@@ -13,15 +13,17 @@ pub(super) enum SelectPlace {
     Grid(Tab),
     Collection(i64),
     Watchlist,
+    Favourites,
 }
 
 impl SelectPlace {
     /// The poster card scope used on that page.
-    fn scope(self) -> &'static str {
+    pub(super) fn scope(self) -> &'static str {
         match self {
             Self::Grid(_) => "grid",
             Self::Collection(_) => "collection",
             Self::Watchlist => "watchlist",
+            Self::Favourites => "favourites",
         }
     }
 }
@@ -41,6 +43,7 @@ impl LibraryView {
             Page::Browse(tab @ (Tab::Movies | Tab::Shows)) => Some(SelectPlace::Grid(*tab)),
             Page::Collection { id, .. } => Some(SelectPlace::Collection(*id)),
             Page::Watchlist => Some(SelectPlace::Watchlist),
+            Page::Favourites => Some(SelectPlace::Favourites),
             _ => None,
         }
     }
@@ -59,6 +62,7 @@ impl LibraryView {
                 _ => Vec::new(),
             },
             SelectPlace::Watchlist => self.watchlist.iter().map(|i| i.key.clone()).collect(),
+            SelectPlace::Favourites => self.favourites.iter().map(|i| i.key.clone()).collect(),
         }
     }
 
@@ -229,6 +233,19 @@ impl LibraryView {
         cx.notify();
     }
 
+    fn bulk_favourite(&mut self, on: bool, cx: &mut Context<Self>) {
+        for key in self.selected_keys() {
+            if let Err(e) = self.db.set_favourite(&key, on) {
+                self.show_error(format!("Could not update favourites: {e}"), cx);
+                break;
+            }
+        }
+        self.reload_favourites();
+        // Removing titles on the Favourites page takes them off it.
+        self.prune_selection();
+        cx.notify();
+    }
+
     fn bulk_add_to_collection(&mut self, id: i64, cx: &mut Context<Self>) {
         for key in self.selected_keys() {
             if let Err(e) = self.db.add_to_collection(id, &key) {
@@ -362,6 +379,7 @@ impl LibraryView {
                 .iter()
                 .all(|k| self.item_for_key(k).is_some_and(|i| self.is_watched(&i)));
         let all_listed = any && selection.keys.iter().all(|k| self.on_watchlist(k));
+        let all_favourite = any && selection.keys.iter().all(|k| self.is_favourite(k));
 
         let divider = || div().w(px(1.)).h(px(24.)).mx_1().bg(rgba(0xffffff26));
         let watched_button = bar_button(
@@ -401,6 +419,26 @@ impl LibraryView {
         )
         .when(any, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| this.bulk_watchlist(!watchlist_on, cx)))
+        });
+        // Likewise on the Favourites page.
+        let favourite_on = all_favourite || place == SelectPlace::Favourites;
+        let favourite_button = bar_button(
+            "bulk-favourite",
+            if favourite_on {
+                "icons/heart-filled.svg"
+            } else {
+                "icons/heart.svg"
+            },
+            if favourite_on {
+                "Unfavourite"
+            } else {
+                "Favourite"
+            }
+            .into(),
+            any,
+        )
+        .when(any, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| this.bulk_favourite(!favourite_on, cx)))
         });
         let collection_actions: AnyElement = match place {
             SelectPlace::Collection(id) => {
@@ -475,6 +513,7 @@ impl LibraryView {
             .child(divider())
             .child(watched_button)
             .child(watchlist_button)
+            .child(favourite_button)
             .child(collection_actions)
             .child(divider())
             .child(

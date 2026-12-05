@@ -50,6 +50,14 @@ pub struct ContinueItem {
 }
 
 /// Millisecond timestamp for ordering recent activity.
+/// Continue Watching keeps one entry per title: a movie, or a whole show.
+fn continue_key(media: &ParsedMedia) -> String {
+    match media {
+        ParsedMedia::Movie { title, year } => format!("m|{}|{year:?}", title.to_lowercase()),
+        ParsedMedia::Episode { show, .. } => format!("s|{}", show.to_lowercase()),
+    }
+}
+
 fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -68,8 +76,10 @@ impl Db {
         };
         self.conn.execute(
             "INSERT INTO playback_state (file_id, position, duration, watched, updated_at)
-             -- Strictly increasing, so saves in the same millisecond still order correctly.
-             VALUES (?1, ?2, ?3, ?4, MAX(?5, (SELECT COALESCE(MAX(updated_at), 0) + 1 FROM playback_state)))
+             -- Strictly increasing, so saves in the same millisecond still order correctly, and
+             -- later than any Continue Watching dismissal, so playing again always counts.
+             VALUES (?1, ?2, ?3, ?4, MAX(?5, (SELECT COALESCE(MAX(updated_at), 0) + 1 FROM playback_state),
+                     (SELECT COALESCE(MAX(dismissed_at), 0) + 1 FROM continue_dismissed)))
              ON CONFLICT(file_id) DO UPDATE SET
                 position = excluded.position, duration = excluded.duration,
                 -- Rewatching a finished title from the start must not clear 'watched'.
@@ -141,7 +151,8 @@ impl Db {
             if watched {
                 self.conn.execute(
                     "INSERT INTO playback_state (file_id, position, duration, watched, updated_at)
-                     VALUES (?1, 0, 0, 1, MAX(?2, (SELECT COALESCE(MAX(updated_at), 0) + 1 FROM playback_state)))
+                     VALUES (?1, 0, 0, 1, MAX(?2, (SELECT COALESCE(MAX(updated_at), 0) + 1 FROM playback_state),
+                     (SELECT COALESCE(MAX(dismissed_at), 0) + 1 FROM continue_dismissed)))
                      ON CONFLICT(file_id) DO UPDATE SET
                         position = 0, watched = 1, updated_at = excluded.updated_at",
                     params![id, now_millis()],
@@ -201,15 +212,29 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Takes `file`'s title (the movie, or the whole show) off Continue Watching until any of
+    /// it is played again, forgetting `file`'s own progress. Other episodes keep theirs, so a
+    /// show's watched episodes stay watched.
+    pub fn dismiss_continue(&self, file: &MediaFile) -> Result<()> {
+        // Before the progress goes, so the mark covers everything played so far.
+        self.conn.execute(
+            "INSERT INTO continue_dismissed (title_key, dismissed_at)
+             VALUES (?1, (SELECT COALESCE(MAX(updated_at), 0) FROM playback_state))
+             ON CONFLICT(title_key) DO UPDATE SET dismissed_at = excluded.dismissed_at",
+            [continue_key(&file.media)],
+        )?;
+        self.remove_from_history(file.id)
+    }
+
     /// One entry per title, most recently played first: partially watched files, plus the
     /// next unwatched episode of shows whose last-played episode was finished.
     pub fn continue_watching(&self, limit: usize) -> Result<Vec<ContinueItem>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {MEDIA_COLUMNS}, p.position, p.duration, p.watched
+            "SELECT {MEDIA_COLUMNS}, p.position, p.duration, p.watched, p.updated_at
              FROM playback_state p JOIN media_files ON media_files.id = p.file_id
              ORDER BY p.updated_at DESC LIMIT 200"
         ))?;
-        let rows: Vec<(crate::db::RawMedia, Progress)> = stmt
+        let rows: Vec<(crate::db::RawMedia, Progress, i64)> = stmt
             .query_map([], |r| {
                 Ok((
                     media_row(r)?,
@@ -218,24 +243,32 @@ impl Db {
                         duration: r.get(10)?,
                         watched: r.get(11)?,
                     },
+                    r.get(12)?,
                 ))
             })?
+            .collect::<rusqlite::Result<_>>()?;
+        let dismissed: HashMap<String, i64> = self
+            .conn
+            .prepare("SELECT title_key, dismissed_at FROM continue_dismissed")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
 
         let mut seen_titles = HashSet::new();
         let mut items = Vec::new();
-        for (raw, progress) in rows {
+        for (raw, progress, updated_at) in rows {
             let Some(file) = collect_media(std::iter::once(Ok(raw)))?.pop() else {
                 continue;
             };
-            let title_key = match &file.media {
-                ParsedMedia::Movie { title, year } => {
-                    format!("m|{}|{year:?}", title.to_lowercase())
-                }
-                ParsedMedia::Episode { show, .. } => format!("s|{}", show.to_lowercase()),
-            };
+            let title_key = continue_key(&file.media);
             // Only the most recent activity per title decides what to show.
-            if !seen_titles.insert(title_key) {
+            if !seen_titles.insert(title_key.clone()) {
+                continue;
+            }
+            // Taken off the row, and not played since.
+            if dismissed
+                .get(&title_key)
+                .is_some_and(|&at| at >= updated_at)
+            {
                 continue;
             }
             if progress.resume_at().is_some() {
@@ -424,6 +457,39 @@ mod tests {
             })
             .collect();
         (db, ids)
+    }
+
+    #[test]
+    fn dismissed_titles_leave_continue_watching_until_played_again() {
+        let (db, ids) = library();
+        db.save_progress(ids["d1"], 3000., 3000.).unwrap();
+        db.save_progress(ids["d2"], 1200., 3000.).unwrap();
+        db.save_progress(ids["heat"], 900., 6000.).unwrap();
+        let shown = |db: &Db| -> Vec<i64> {
+            db.continue_watching(10)
+                .unwrap()
+                .iter()
+                .map(|i| i.file.id)
+                .collect()
+        };
+        let file = |name: &str| db.file_by_path(&format!("/m/{name}.mkv")).unwrap().unwrap();
+        assert_eq!(shown(&db), [ids["heat"], ids["d2"]]);
+
+        // The episode's progress goes, the watched one before it stays, and the show doesn't
+        // come back as "Up next" for the episode just cleared.
+        db.dismiss_continue(&file("d2")).unwrap();
+        assert_eq!(shown(&db), [ids["heat"]]);
+        assert_eq!(db.progress(ids["d2"]).unwrap(), None);
+        assert!(db.progress(ids["d1"]).unwrap().is_some_and(|p| p.watched));
+
+        // Same for a movie.
+        db.dismiss_continue(&file("heat")).unwrap();
+        assert_eq!(shown(&db), Vec::<i64>::new());
+        assert_eq!(db.progress(ids["heat"]).unwrap(), None);
+
+        // Playing any episode of the show again brings it back.
+        db.save_progress(ids["d2"], 600., 3000.).unwrap();
+        assert_eq!(shown(&db), [ids["d2"]]);
     }
 
     #[test]

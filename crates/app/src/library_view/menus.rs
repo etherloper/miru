@@ -149,8 +149,13 @@ impl LibraryView {
                 }
                 cx.notify();
             }),
-        )
-        .tooltip(theme::text_tooltip("More"));
+        );
+        // No label while its own menu is open below it.
+        let trigger = if open {
+            trigger
+        } else {
+            self.below_tip(trigger, "detail-more", "More", cx)
+        };
 
         let menu = open.then(|| {
             // Title menus list collections too and need the room; the others are short.

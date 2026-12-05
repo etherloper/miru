@@ -194,8 +194,8 @@ impl LibraryView {
             setting_row(
                 "Back up",
                 Some(
-                    "Save your settings, library folders, collections and watch history to a file. \
-                     Your TMDB key isn't included.",
+                    "Save your settings, library folders, collections, watchlist, favourites and \
+                     watch history to a file. Your TMDB key isn't included.",
                 ),
                 Some(export.into_any_element()),
             ),

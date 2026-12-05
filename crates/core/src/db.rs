@@ -274,6 +274,24 @@ const MIGRATIONS: &[&str] = &[
         INSERT INTO people_search(rowid, name) VALUES (new.rowid, new.name);
     END;
 ",
+    r"
+    -- Titles taken off Continue Watching. Watching any of a title again (playback_state
+    -- updated after `dismissed_at`) brings it back.
+    CREATE TABLE continue_dismissed (
+        title_key     TEXT PRIMARY KEY,
+        dismissed_at  INTEGER NOT NULL
+    );
+",
+    r"
+    -- Favourite titles, keyed like the watchlist.
+    CREATE TABLE favourites (
+        kind      TEXT NOT NULL,
+        title     TEXT NOT NULL COLLATE NOCASE,
+        year      INTEGER NOT NULL,
+        added_at  INTEGER NOT NULL,
+        PRIMARY KEY (kind, title, year)
+    );
+",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
