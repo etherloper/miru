@@ -20,6 +20,8 @@ mod menu;
 use menu::MenuPage;
 
 const CONTROLS_IDLE_TIMEOUT: Duration = Duration::from_millis(1800);
+/// Seconds of playback Skip Intro / Skip Recap takes to drain away once the chapter starts.
+const SKIP_DRAIN_SECS: f64 = 8.;
 /// Long enough to read as a gentle fade rather than a cut.
 const CONTROLS_FADE_MS: u64 = 480;
 /// Fade when the pointer leaves the window: the viewer has moved on, so don't linger.
@@ -168,6 +170,9 @@ pub struct PlayerView {
     state: PlaybackState,
     focus: FocusHandle,
     last_activity: Instant,
+    /// Where the pointer last was, so a mouse-move event that didn't move it (the platform
+    /// sends those when what's under the pointer changes) doesn't count as activity.
+    last_pointer: Option<gpui::Point<gpui::Pixels>>,
     last_saved: Instant,
     /// The settings menu (audio, subtitles, chapters, media info), open at this page.
     menu: Option<MenuPage>,
@@ -198,6 +203,9 @@ pub struct PlayerView {
     chapters: Vec<Chapter>,
     chapters_loaded: bool,
     current_chapter: Option<usize>,
+    /// The playback position when `current_chapter` last changed: Skip Intro drains over the
+    /// next few seconds of playback from there.
+    chapter_entered_at: f64,
     /// Pointer position over the seek bar (0–1), for the scrub handle and time preview.
     seek_hover: Option<f32>,
     /// The episode to play next, and whether to start it automatically.
@@ -295,6 +303,7 @@ impl PlayerView {
             state: PlaybackState::default(),
             focus,
             last_activity: Instant::now(),
+            last_pointer: None,
             last_saved: Instant::now(),
             menu: None,
             menu_cursor: 0,
@@ -313,6 +322,7 @@ impl PlayerView {
             chapters: Vec::new(),
             chapters_loaded: false,
             current_chapter: None,
+            chapter_entered_at: 0.,
             seek_hover: None,
             up_next: None,
             autoplay: false,
@@ -380,7 +390,8 @@ impl PlayerView {
             self.credits_at = crate::up_next::credits_start(state.duration, &self.chapters);
         }
         if !self.chapters.is_empty() {
-            self.current_chapter = self.session.player.current_chapter();
+            let position = self.state.position;
+            self.set_current_chapter(self.session.player.current_chapter(), position);
         }
         if self.step_up_next(&state, cx) {
             return;
@@ -536,7 +547,16 @@ impl PlayerView {
 
     fn go_to_chapter(&mut self, index: usize, cx: &mut Context<Self>) {
         self.run(|p| p.seek_chapter(index), cx);
-        self.current_chapter = Some(index);
+        let start = self.chapters.get(index).map_or(0., |c| c.time);
+        self.set_current_chapter(Some(index), start);
+    }
+
+    /// `at`: where playback is in the new chapter, which is where Skip Intro starts draining.
+    fn set_current_chapter(&mut self, chapter: Option<usize>, at: f64) {
+        if chapter != self.current_chapter {
+            self.current_chapter = chapter;
+            self.chapter_entered_at = at;
+        }
     }
 
     /// The pointer left the window: fade the controls now instead of after the idle delay.
@@ -835,7 +855,9 @@ impl PlayerView {
         if self.hold.is_some() && event.pressed_button != Some(MouseButton::Left) {
             self.end_hold(cx);
         }
-        self.poke(cx);
+        if self.last_pointer.replace(event.position) != Some(event.position) {
+            self.poke(cx);
+        }
     }
 
     /// `osd`: flash the volume readout. Wheel changes do, since the controls may be hidden;
@@ -1249,14 +1271,45 @@ impl PlayerView {
     }
 
     /// "Skip Intro" / "Skip Recap" while playing a chapter named like one: jumps to where it
-    /// ends. Shown in the Up next card's place (the two never overlap in time).
-    fn render_skip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// ends. Shown in the Up next card's place (the two never overlap in time). Like the Next
+    /// episode button it drains from right to left as the chapter plays (pausing with the
+    /// picture), but when it runs out it just goes away. Seeking back into the chapter shows it
+    /// again.
+    fn render_skip(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let index = self.current_chapter?;
         let (kind, end) = crate::up_next::skippable(&self.chapters, index, self.state.duration)?;
         // Gone for the last moment of the chapter, so it doesn't flash as the next begins.
         if self.state.position >= end - 1.5 {
             return None;
         }
+        // Playback moves on the 200 ms poll; between polls it's interpolated here and redrawn
+        // every frame so the fill moves smoothly.
+        let playing = !self.state.paused && !self.state.idle && !self.state.eof;
+        let position = if playing {
+            self.state.position + self.last_tick.elapsed().as_secs_f64() * self.speed
+        } else {
+            self.state.position
+        };
+        let played = (position - self.chapter_entered_at).max(0.);
+        if played >= SKIP_DRAIN_SECS {
+            return None;
+        }
+        if playing {
+            window.request_animation_frame();
+        }
+        let progress = (1. - played / SKIP_DRAIN_SECS).clamp(0., 1.) as f32;
+        const RADIUS: f32 = 10.;
+        // GPUI clips children to the button's rectangle, not its rounded corners, so the fill
+        // rounds its own corners: the left ones always, the right ones while it reaches them.
+        let fill = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(relative(progress))
+            .bg(theme::text())
+            .rounded_l(px(RADIUS))
+            .when(progress > 0.97, |d| d.rounded_r(px(RADIUS)));
         let button = div()
             .id("skip-chapter")
             .tab_index(0)
@@ -1272,15 +1325,19 @@ impl PlayerView {
             .flex()
             .items_center()
             .gap_2()
-            .rounded(px(10.))
+            .rounded(px(RADIUS))
             .bg(rgba(0xffffff8c))
             .shadow(theme::card_shadow(0.6))
             .cursor_pointer()
             .text_color(theme::bg())
             .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.bg(theme::text()))
-            .child(icon("icons/fast-forward.svg", 18., theme::bg()))
-            .child(kind.label())
+            .child(fill)
+            .child(
+                div()
+                    .relative()
+                    .child(icon("icons/fast-forward.svg", 18., theme::bg())),
+            )
+            .child(div().relative().child(kind.label()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.run(|p| p.seek_absolute(end), cx);
             }));
@@ -1817,7 +1874,7 @@ impl Render for PlayerView {
         }
         if let Some(card) = self.render_up_next(window, cx) {
             root = root.child(card);
-        } else if let Some(skip) = self.render_skip(cx) {
+        } else if let Some(skip) = self.render_skip(window, cx) {
             root = root.child(skip);
         }
         if let Some(error) = &self.error {
