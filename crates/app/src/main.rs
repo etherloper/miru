@@ -20,10 +20,11 @@ mod up_next;
 mod updates;
 mod video_host;
 mod wheel;
+mod window_state;
 
 use gpui::{
-    App, Bounds, Context, Entity, Subscription, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, Context, Entity, Subscription, TitlebarOptions, Window, WindowBackgroundAppearance,
+    WindowOptions, div, prelude::*,
 };
 
 use crate::library_sync::AppPaths;
@@ -266,10 +267,11 @@ fn main() {
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
             cx.bind_keys(library_view::key_bindings());
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            let window_file = window_state::file(&paths.db);
+            let window_bounds = window_state::initial_bounds(&window_file, cx);
             let opened = cx.open_window(
                 WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_bounds: Some(window_bounds),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Miru".into()),
                         // The app draws its own title bar so artwork can run edge to edge.
@@ -278,15 +280,28 @@ fn main() {
                     }),
                     // Transparent so the player's mpv child window can show through the UI.
                     window_background: WindowBackgroundAppearance::Transparent,
-                    window_min_size: Some(size(px(720.), px(480.))),
+                    window_min_size: Some(window_state::MIN_SIZE),
                     ..Default::default()
                 },
                 move |window, cx| cx.new(|cx| Root::new(paths, db, initial, window, cx)),
             );
-            if let Err(e) = opened {
-                tracing::error!("failed to open window: {e:#}");
-                cx.quit();
-                return;
+            let handle = match opened {
+                Ok(handle) => handle,
+                Err(e) => {
+                    tracing::error!("failed to open window: {e:#}");
+                    cx.quit();
+                    return;
+                }
+            };
+            // Remember the window's size and place for next time.
+            let remembered = handle.update(cx, |_, window, cx| {
+                window.on_window_should_close(cx, move |window, _| {
+                    window_state::save(&window_file, window);
+                    true
+                });
+            });
+            if let Err(e) = remembered {
+                tracing::warn!("watching for the window closing: {e:#}");
             }
             cx.activate(true);
         });
