@@ -571,7 +571,10 @@ impl PlayerView {
     }
 
     fn track_window_hover(&mut self, window: &Window) {
-        let hovered = window.is_window_hovered();
+        // GPUI reports a leave each time the pointer crosses between the picture and the title
+        // bar or window buttons; only a pointer that's really gone counts.
+        let hovered =
+            window.is_window_hovered() || crate::video_host::pointer_in_window(&self.session.host);
         if hovered == self.window_hovered {
             return;
         }
@@ -1760,7 +1763,26 @@ impl Render for PlayerView {
             .relative()
             .text_color(theme::text())
             .on_key_down(cx.listener(Self::on_key))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            // Every pointer move in the window shows the controls, wherever it lands: moves over
+            // the window buttons don't reach the elements beneath them, so an element listener
+            // would let the controls fade while the pointer rests on those buttons.
+            .child({
+                let player = cx.entity().downgrade();
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase == gpui::DispatchPhase::Bubble {
+                                player
+                                    .update(cx, |this, cx| this.on_mouse_move(event, window, cx))
+                                    .ok();
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0()
+            })
             // Releasing the button anywhere ends a hold at the edge, and a volume drag (the
             // drawer may then close).
             .on_mouse_up(

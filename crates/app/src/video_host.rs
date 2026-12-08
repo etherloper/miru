@@ -77,6 +77,25 @@ impl Drop for VideoHost {
     }
 }
 
+/// Whether the pointer is over the window holding `host` (its title bar and window buttons
+/// included). GPUI reports the pointer leaving whenever it moves between the client area and
+/// the title bar, so this checks where it really is.
+pub fn pointer_in_window(host: &VideoHost) -> bool {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint,
+    };
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: plain Win32 queries; `host.hwnd` is a live window owned by `host`.
+    unsafe {
+        if GetCursorPos(&mut at) == 0 {
+            return false;
+        }
+        let under = WindowFromPoint(at);
+        !under.is_null() && GetAncestor(under, GA_ROOT) == GetAncestor(host.hwnd, GA_ROOT)
+    }
+}
+
 /// Hides the mouse cursor until it next moves (GPUI restores it on the next `WM_SETCURSOR`).
 pub fn hide_cursor_until_moved() {
     // SAFETY: SetCursor with a null handle only hides the cursor for this thread's windows.
