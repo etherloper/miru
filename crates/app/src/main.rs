@@ -31,7 +31,7 @@ use crate::library_sync::AppPaths;
 use crate::library_view::{LibraryEvent, LibraryView};
 use crate::player_view::{PlaybackRequest, PlayerEvent, PlayerView, Session};
 use miru_core::db::Db;
-use miru_core::settings::{AudioOutput, SubtitleStyle};
+use miru_core::settings::{AudioOutput, PictureQuality, SubtitleStyle};
 use miru_player::{AudioChannels, PlaybackOptions, SubtitleLook};
 
 /// Top-level shell: the library is always alive; a player is created per playback session
@@ -102,6 +102,14 @@ impl Root {
                 AudioOutput::Source => AudioChannels::Source,
                 AudioOutput::Surround71 => AudioChannels::Surround71,
             },
+            surround_passthrough: settings.surround_passthrough,
+            picture_quality: match settings.picture_quality {
+                PictureQuality::Standard => miru_player::PictureQuality::Standard,
+                PictureQuality::High => miru_player::PictureQuality::High,
+            },
+            match_display_colours: settings.match_display_colours,
+            hdr_output: settings.hdr_output,
+            smooth_motion: settings.smooth_motion,
             audio_language: prefs
                 .audio_lang
                 .clone()

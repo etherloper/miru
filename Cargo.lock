@@ -3018,6 +3018,7 @@ name = "miru-player"
 version = "0.1.30"
 dependencies = [
  "libmpv2",
+ "libmpv2-sys",
  "thiserror 2.0.21",
  "tracing",
 ]

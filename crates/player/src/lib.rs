@@ -23,6 +23,17 @@ pub type Result<T> = std::result::Result<T, PlayerError>;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Asks mpv to send its log messages from `level` up as events: the one libmpv call that
+/// libmpv2 doesn't wrap.
+fn request_log_messages(mpv: &Mpv, level: &std::ffi::CStr) {
+    // SAFETY: `ctx` is the live handle `mpv` owns, and `level` is a valid C string that mpv
+    // copies before returning.
+    let err = unsafe { libmpv2_sys::mpv_request_log_messages(mpv.ctx.as_ptr(), level.as_ptr()) };
+    if err < 0 {
+        tracing::warn!("mpv refused log messages (error {err})");
+    }
+}
+
 /// Renders a single frame of `input`, taken `fraction` of the way in, to a JPEG at `output`,
 /// scaled to `width` pixels wide. Runs a headless mpv instance; blocks until done.
 pub fn capture_frame(input: &Path, output: &Path, fraction: f64, width: u32) -> Result<()> {
@@ -113,11 +124,57 @@ pub enum SubtitleLook {
     Box,
 }
 
+/// How carefully the picture is scaled to the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PictureQuality {
+    /// mpv's defaults.
+    Standard,
+    /// mpv's high-quality profile: sharper scaling without ringing, and better HDR tone
+    /// mapping, for more GPU work.
+    #[default]
+    High,
+}
+
+impl PictureQuality {
+    /// The options mpv's `high-quality` profile sets, or mpv's own defaults for them.
+    fn mpv_options(self) -> [(&'static str, &'static str); 4] {
+        match self {
+            Self::Standard => [
+                ("scale", "lanczos"),
+                ("scale-antiring", "0"),
+                ("hdr-peak-percentile", "100"),
+                ("hdr-contrast-recovery", "0"),
+            ],
+            Self::High => [
+                ("scale", "ewa_lanczossharp"),
+                ("scale-antiring", "0.6"),
+                ("hdr-peak-percentile", "99.995"),
+                ("hdr-contrast-recovery", "0.30"),
+            ],
+        }
+    }
+}
+
+/// The formats a receiver decodes itself, for surround passthrough.
+const PASSTHROUGH_FORMATS: &str = "ac3,eac3,dts,dts-hd,truehd";
+
+/// mpv's message when the audio device turns down passthrough and it decodes instead.
+const PASSTHROUGH_FALLBACK: &str = "Falling back to PCM output.";
+
 /// Per-session preferences applied when mpv starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaybackOptions {
     pub subtitles: bool,
     pub audio_channels: AudioChannels,
+    /// Send Dolby and DTS audio untouched, for a receiver to decode.
+    pub surround_passthrough: bool,
+    pub picture_quality: PictureQuality,
+    /// Correct colours with the display's colour profile.
+    pub match_display_colours: bool,
+    /// Show HDR video as HDR when Windows HDR is on.
+    pub hdr_output: bool,
+    /// Play in step with the display, blending frames, so films don't judder.
+    pub smooth_motion: bool,
     /// ISO 639 codes, e.g. "en".
     pub audio_language: Option<String>,
     pub subtitle_language: Option<String>,
@@ -143,6 +200,11 @@ impl Default for PlaybackOptions {
         Self {
             subtitles: true,
             audio_channels: AudioChannels::Stereo,
+            surround_passthrough: false,
+            picture_quality: PictureQuality::High,
+            match_display_colours: true,
+            hdr_output: true,
+            smooth_motion: false,
             audio_language: None,
             subtitle_language: None,
             volume: 100,
@@ -183,6 +245,8 @@ pub struct PlaybackState {
 
 pub struct Player {
     mpv: Mpv,
+    /// Surround passthrough is on, so mpv's log is read for its fallback to decoding.
+    passthrough: bool,
     /// Track variants still to pick (see `apply_preferred_tracks`).
     preferred: std::sync::Mutex<Vec<PreferredTrack>>,
 }
@@ -217,6 +281,19 @@ impl Player {
             init.set_property("vo", "gpu-next")?;
             init.set_property("hwdec", "auto-safe")?;
             init.set_property("keep-open", "yes")?;
+            for (name, value) in options.picture_quality.mpv_options() {
+                init.set_property(name, value)?;
+            }
+            let yes_no = |on: bool| if on { "yes" } else { "no" };
+            init.set_property("icc-profile-auto", yes_no(options.match_display_colours))?;
+            init.set_property("target-colorspace-hint", yes_no(options.hdr_output))?;
+            if options.smooth_motion {
+                init.set_property("video-sync", "display-resample")?;
+                init.set_property("interpolation", "yes")?;
+            }
+            if options.surround_passthrough {
+                init.set_property("audio-spdif", PASSTHROUGH_FORMATS)?;
+            }
             // The UI owns all input and on-screen controls.
             init.set_property("input-default-bindings", false)?;
             init.set_property("input-vo-keyboard", false)?;
@@ -247,8 +324,12 @@ impl Player {
                 title: title.clone(),
             });
         }
+        if options.surround_passthrough {
+            request_log_messages(&mpv, c"v");
+        }
         Ok(Self {
             mpv,
+            passthrough: options.surround_passthrough,
             preferred: std::sync::Mutex::new(preferred),
         })
     }
@@ -466,7 +547,25 @@ impl Player {
             .command("seek", &[&seconds.to_string(), "absolute"])?)
     }
 
+    /// Passthrough the audio device turns down falls back to decoding, but mpv then never
+    /// opens the audio output, and playback waits on it until a seek. Seeks in place when
+    /// mpv's log says it fell back. Also drains the events nothing else here reads.
+    fn recover_passthrough(&self) {
+        if !self.passthrough {
+            return;
+        }
+        while let Some(event) = self.mpv.wait_event(0.0) {
+            if let Ok(Event::LogMessage { text, .. }) = event
+                && text.trim_end() == PASSTHROUGH_FALLBACK
+                && let Err(e) = self.mpv.command("seek", &["0", "relative+exact"])
+            {
+                tracing::warn!("restarting audio after passthrough fell back: {e}");
+            }
+        }
+    }
+
     pub fn state(&self) -> PlaybackState {
+        self.recover_passthrough();
         // Properties are unavailable while nothing is loaded; treat that as zero/idle.
         PlaybackState {
             position: self.mpv.get_property("time-pos").unwrap_or(0.0),
@@ -798,6 +897,47 @@ mod capture_tests {
 #[cfg(test)]
 mod audio_probe {
     use super::*;
+
+    /// With passthrough on and a device that turns it down, playback still runs: mpv falls
+    /// back to decoding and the player seeks in place to bring the audio up. Needs a file with
+    /// Dolby or DTS audio and a device without passthrough (such as headphones):
+    /// `MIRU_TEST_CLIP=<file> cargo test -p miru-player passthrough -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn passthrough_falls_back_and_plays() {
+        let clip = std::env::var("MIRU_TEST_CLIP").expect("set MIRU_TEST_CLIP");
+        let options = PlaybackOptions {
+            surround_passthrough: true,
+            ..PlaybackOptions::default()
+        };
+        let mpv = Mpv::with_initializer(|init| {
+            init.set_property("vo", "null")?;
+            init.set_property("volume", 0i64)?;
+            init.set_property("audio-spdif", PASSTHROUGH_FORMATS)?;
+            for (name, value) in options.picture_quality.mpv_options() {
+                init.set_property(name, value)?;
+            }
+            init.set_property("icc-profile-auto", "yes")?;
+            init.set_property("target-colorspace-hint", "yes")?;
+            Ok(())
+        })
+        .unwrap();
+        request_log_messages(&mpv, c"v");
+        let player = Player {
+            mpv,
+            passthrough: true,
+            preferred: std::sync::Mutex::new(Vec::new()),
+        };
+        player.load(&clip, Some(60.0)).unwrap();
+        let start = Instant::now();
+        let mut position = 0.0;
+        while start.elapsed() < Duration::from_secs(8) {
+            std::thread::sleep(Duration::from_millis(200));
+            position = player.state().position;
+        }
+        println!("position after 8 s: {position:.1}");
+        assert!(position > 63.0, "playback stalled at {position:.1}");
+    }
 
     /// Diagnostic: prints the audio layout mpv decodes vs. what it sends to the default device.
     /// Run with `MIRU_TEST_CLIP=<5.1 file> cargo test -p miru-player audio_probe -- --ignored --nocapture`.

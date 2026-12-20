@@ -215,6 +215,47 @@ impl LibraryView {
                 this.update_settings(|s| s.audio_output = output, cx);
             }),
         );
+        let passthrough = toggle(
+            "surround-passthrough",
+            s.surround_passthrough,
+            cx.listener(|this, _, _, cx| {
+                this.update_settings(|s| s.surround_passthrough = !s.surround_passthrough, cx);
+            }),
+        );
+
+        // Picture.
+        let picture_quality = segmented(
+            "picture-quality",
+            PictureQuality::ALL
+                .iter()
+                .map(|q| (q.label().to_string(), *q == s.picture_quality))
+                .collect(),
+            cx.listener(|this, ix: &usize, _, cx| {
+                let quality = PictureQuality::ALL[*ix];
+                this.update_settings(|s| s.picture_quality = quality, cx);
+            }),
+        );
+        let match_colours = toggle(
+            "match-display-colours",
+            s.match_display_colours,
+            cx.listener(|this, _, _, cx| {
+                this.update_settings(|s| s.match_display_colours = !s.match_display_colours, cx);
+            }),
+        );
+        let hdr_output = toggle(
+            "hdr-output",
+            s.hdr_output,
+            cx.listener(|this, _, _, cx| {
+                this.update_settings(|s| s.hdr_output = !s.hdr_output, cx);
+            }),
+        );
+        let smooth_motion = toggle(
+            "smooth-motion",
+            s.smooth_motion,
+            cx.listener(|this, _, _, cx| {
+                this.update_settings(|s| s.smooth_motion = !s.smooth_motion, cx);
+            }),
+        );
         let subtitle_size = segmented(
             "subtitle-size",
             SubtitleSize::ALL
@@ -317,10 +358,37 @@ impl LibraryView {
                 // Wrapped so the pill keeps its natural width instead of stretching.
                 div().flex().child(audio_output).into_any_element(),
             ),
+            setting_row(
+                "Surround passthrough",
+                Some("Send Dolby and DTS sound untouched to a receiver or soundbar."),
+                Some(passthrough.into_any_element()),
+            ),
             stacked_row(
                 "Preferred audio language",
                 "Picked automatically when a file has several audio tracks.",
                 audio_lang.into_any_element(),
+            ),
+        ];
+        let picture_rows = vec![
+            stacked_row(
+                "Picture quality",
+                "High scales more sharply and maps HDR better, for more GPU work.",
+                div().flex().child(picture_quality).into_any_element(),
+            ),
+            setting_row(
+                "Match display colours",
+                Some("Correct colours with your display's colour profile, if it has one."),
+                Some(match_colours.into_any_element()),
+            ),
+            setting_row(
+                "HDR output",
+                Some("Show HDR video as HDR when Windows HDR is on."),
+                Some(hdr_output.into_any_element()),
+            ),
+            setting_row(
+                "Smooth motion",
+                Some("Blend frames so films don't judder on your screen, for more GPU work."),
+                Some(smooth_motion.into_any_element()),
             ),
         ];
         let subtitle_rows = vec![
@@ -386,6 +454,12 @@ impl LibraryView {
                 "Playback",
                 "Applies the next time you start playing something.",
                 playback_rows,
+            ),
+            (
+                "Picture",
+                "How video is scaled and coloured. Applies the next time you start playing \
+                 something.",
+                picture_rows,
             ),
             (
                 "Subtitles",

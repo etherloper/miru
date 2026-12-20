@@ -41,6 +41,39 @@ impl AudioOutput {
     }
 }
 
+/// How carefully the picture is scaled to the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PictureQuality {
+    /// mpv's defaults: quick, and good.
+    Standard,
+    /// mpv's high-quality profile: sharper scaling without ringing, and better HDR tone
+    /// mapping, for more GPU work.
+    #[default]
+    High,
+}
+
+impl PictureQuality {
+    pub const ALL: [Self; 2] = [Self::Standard, Self::High];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::High => "High",
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::High => "high",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+}
+
 /// Size of text subtitles, relative to mpv's default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SubtitleSize {
@@ -304,6 +337,16 @@ pub struct Settings {
     pub subtitles_by_default: bool,
     /// How multichannel audio is sent to the output device.
     pub audio_output: AudioOutput,
+    /// Send Dolby and DTS audio untouched, for a receiver to decode.
+    pub surround_passthrough: bool,
+    pub picture_quality: PictureQuality,
+    /// Correct colours with the display's colour profile.
+    pub match_display_colours: bool,
+    /// Show HDR video as HDR when Windows HDR is on.
+    pub hdr_output: bool,
+    /// Play in step with the display, blending frames, so films don't judder on screens of
+    /// another refresh rate.
+    pub smooth_motion: bool,
     /// ISO 639 code, e.g. "en". `None` uses the file's default track.
     pub audio_language: Option<String>,
     pub subtitle_language: Option<String>,
@@ -344,6 +387,11 @@ impl Default for Settings {
             seek_step: 10,
             subtitles_by_default: true,
             audio_output: AudioOutput::Stereo,
+            surround_passthrough: false,
+            picture_quality: PictureQuality::High,
+            match_display_colours: true,
+            hdr_output: true,
+            smooth_motion: false,
             audio_language: None,
             subtitle_language: None,
             subtitle_size: SubtitleSize::Medium,
@@ -373,6 +421,11 @@ impl Default for Settings {
 const SEEK_STEP: &str = "playback.seek_step";
 const SUBTITLES: &str = "playback.subtitles_by_default";
 const AUDIO_OUTPUT: &str = "playback.audio_output";
+const PASSTHROUGH: &str = "playback.surround_passthrough";
+const PICTURE_QUALITY: &str = "picture.quality";
+const MATCH_COLOURS: &str = "picture.match_display_colours";
+const HDR_OUTPUT: &str = "picture.hdr_output";
+const SMOOTH_MOTION: &str = "picture.smooth_motion";
 const AUDIO_LANG: &str = "playback.audio_language";
 const SUB_LANG: &str = "playback.subtitle_language";
 const SUB_SIZE: &str = "playback.subtitle_size";
@@ -420,6 +473,20 @@ impl Db {
                 .setting(AUDIO_OUTPUT)?
                 .and_then(|v| AudioOutput::parse(&v))
                 .unwrap_or_default(),
+            surround_passthrough: bool_of(
+                self.setting(PASSTHROUGH)?,
+                defaults.surround_passthrough,
+            ),
+            picture_quality: self
+                .setting(PICTURE_QUALITY)?
+                .and_then(|v| PictureQuality::parse(&v))
+                .unwrap_or_default(),
+            match_display_colours: bool_of(
+                self.setting(MATCH_COLOURS)?,
+                defaults.match_display_colours,
+            ),
+            hdr_output: bool_of(self.setting(HDR_OUTPUT)?, defaults.hdr_output),
+            smooth_motion: bool_of(self.setting(SMOOTH_MOTION)?, defaults.smooth_motion),
             audio_language: self.setting(AUDIO_LANG)?.filter(|v| !v.is_empty()),
             subtitle_language: self.setting(SUB_LANG)?.filter(|v| !v.is_empty()),
             subtitle_size: self
@@ -489,6 +556,11 @@ impl Db {
             (SEEK_STEP, s.seek_step.to_string()),
             (SUBTITLES, s.subtitles_by_default.to_string()),
             (AUDIO_OUTPUT, s.audio_output.as_str().to_string()),
+            (PASSTHROUGH, s.surround_passthrough.to_string()),
+            (PICTURE_QUALITY, s.picture_quality.as_str().to_string()),
+            (MATCH_COLOURS, s.match_display_colours.to_string()),
+            (HDR_OUTPUT, s.hdr_output.to_string()),
+            (SMOOTH_MOTION, s.smooth_motion.to_string()),
             (AUDIO_LANG, s.audio_language.clone().unwrap_or_default()),
             (SUB_LANG, s.subtitle_language.clone().unwrap_or_default()),
             (SUB_SIZE, s.subtitle_size.as_str().to_string()),
@@ -598,6 +670,11 @@ mod tests {
             seek_step: 30,
             subtitles_by_default: false,
             audio_output: AudioOutput::Surround71,
+            surround_passthrough: true,
+            picture_quality: PictureQuality::Standard,
+            match_display_colours: false,
+            hdr_output: false,
+            smooth_motion: true,
             audio_language: Some("ja".into()),
             subtitle_language: Some("en".into()),
             subtitle_size: SubtitleSize::ExtraLarge,

@@ -12,6 +12,8 @@ license = "GPL-3.0-or-later"
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.12" }
 libmpv2 = "7.0.1"
+# For the one call libmpv2 doesn't wrap: asking mpv for its log (see miru-player).
+libmpv2-sys = "4.0.1"
 anyhow = "1"
 thiserror = "2"
 rusqlite = { version = "0.43", features = ["bundled"] }
